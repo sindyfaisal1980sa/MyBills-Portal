@@ -1,0 +1,84 @@
+name: Build MyBills Pro
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Generate Android project
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('settings.gradle'); p.parent.mkdir(parents=True,exist_ok=True); p.write_text("pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }\ndependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }\nrootProject.name = 'MyBillsPro'\ninclude ':app'\n",encoding="utf-8")
+          p=Path('build.gradle'); p.parent.mkdir(parents=True,exist_ok=True); p.write_text("plugins { id 'com.android.application' version '8.5.2' apply false }\n",encoding="utf-8")
+          p=Path('gradle.properties'); p.parent.mkdir(parents=True,exist_ok=True); p.write_text('org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8\n',encoding="utf-8")
+          p=Path('app/build.gradle'); p.parent.mkdir(parents=True,exist_ok=True); p.write_text("plugins { id 'com.android.application' }\nandroid {\n namespace 'com.mybills.pro'\n compileSdk 34\n defaultConfig { applicationId 'com.mybills.pro'; minSdk 23; targetSdk 34; versionCode 70; versionName '4.7.6' }\n}\ndependencies { implementation 'com.tom-roush:pdfbox-android:2.0.27.0' }\n",encoding="utf-8")
+          p=Path('app/src/main/AndroidManifest.xml'); p.parent.mkdir(parents=True,exist_ok=True); p.write_text('<manifest xmlns:android="http://schemas.android.com/apk/res/android"><uses-permission android:name="android.permission.INTERNET"/><application android:label="MyBills Pro" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:allowBackup="false"><activity android:name=".MainActivity" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity></application></manifest>',encoding="utf-8")
+          p=Path('app/src/main/java/com/mybills/pro/MainActivity.java'); p.parent.mkdir(parents=True,exist_ok=True); p.write_text('package com.mybills.pro;\nimport android.app.*;import android.os.*;import android.content.*;import android.net.Uri;import android.webkit.*;import android.print.*;import android.util.Base64;import java.io.*;\npublic class MainActivity extends Activity {\n java.util.Set<WebView> printingReports=new java.util.HashSet<>(); WebView w; ValueCallback<Uri[]> chooser; byte[] pending;\n @Override public void onCreate(Bundle b){super.onCreate(b);com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(this);w=new WebView(this);setContentView(w);w.getSettings().setJavaScriptEnabled(true);w.getSettings().setDomStorageEnabled(true);w.getSettings().setAllowFileAccess(false);w.getSettings().setAllowContentAccess(true);w.addJavascriptInterface(new Bridge(),"NativeFiles");w.setWebViewClient(new WebViewClient(){@Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){if(r.getUrl().toString().matches("https://mybillspro.local/(index.html|pdf.js|pdf.worker.js|jszip.js)")){try{return new WebResourceResponse(r.getUrl().getPath().endsWith(".js")?"application/javascript":"text/html","UTF-8",getAssets().open(r.getUrl().getLastPathSegment()));}catch(Exception e){}}return super.shouldInterceptRequest(v,r);}@Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){String u=r.getUrl().toString();if(u.equals("mybills:print")){((PrintManager)getSystemService(PRINT_SERVICE)).print("MyBills",w.createPrintDocumentAdapter("MyBills"),new PrintAttributes.Builder().setMediaSize(PrintAttributes.MediaSize.ISO_A4).build());return true;}return !u.equals("https://mybillspro.local/index.html");}});w.setWebChromeClient(new WebChromeClient(){@Override public boolean onShowFileChooser(WebView v,ValueCallback<Uri[]> c,FileChooserParams p){if(chooser!=null)chooser.onReceiveValue(null);chooser=c;try{startActivityForResult(p.createIntent(),1);}catch(Exception e){chooser.onReceiveValue(null);chooser=null;}return true;}});w.loadUrl("https://mybillspro.local/index.html");}\n class Bridge { @JavascriptInterface public void printReportHtml(String html){runOnUiThread(()->{WebView report=new WebView(MainActivity.this); report.getSettings().setDefaultTextEncodingName("UTF-8");report.getSettings().setSupportZoom(true);report.getSettings().setBuiltInZoomControls(true);report.getSettings().setDisplayZoomControls(false);report.getSettings().setUseWideViewPort(true);report.getSettings().setLoadWithOverviewMode(true); android.widget.LinearLayout panel=new android.widget.LinearLayout(MainActivity.this);panel.setOrientation(1);android.widget.LinearLayout zoom=new android.widget.LinearLayout(MainActivity.this);for(String label:new String[]{"−","+"}){android.widget.Button z=new android.widget.Button(MainActivity.this);z.setText(label);zoom.addView(z,new android.widget.LinearLayout.LayoutParams(0,-2,1));z.setOnClickListener(v->{if(label.equals("+"))report.zoomIn();else report.zoomOut();});}panel.addView(zoom);panel.addView(report,new android.widget.LinearLayout.LayoutParams(-1,(int)(getResources().getDisplayMetrics().heightPixels*0.70f))); AlertDialog preview=new AlertDialog.Builder(MainActivity.this).setTitle("MyBills Report").setView(panel).setNegativeButton("Close / إغلاق",null).setPositiveButton("Print / طباعة",null).create();preview.show();preview.getWindow().setLayout(-1,-2);android.widget.Button button=preview.getButton(AlertDialog.BUTTON_POSITIVE);button.setEnabled(false);report.setWebViewClient(new WebViewClient(){@Override public void onPageFinished(WebView v,String url){button.setEnabled(true);}});button.setOnClickListener(v->{try{PrintManager manager=(PrintManager)getSystemService(PRINT_SERVICE);printingReports.add(report);manager.print("MyBills Report",report.createPrintDocumentAdapter("MyBills Report"),new PrintAttributes.Builder().setMediaSize(PrintAttributes.MediaSize.ISO_A4).build());}catch(Exception ex){android.widget.Toast.makeText(MainActivity.this,ex.toString(),1).show();}});preview.setOnDismissListener(d->{panel.removeView(report); if(!printingReports.contains(report))report.destroy();});report.loadDataWithBaseURL(null,html,"text/html","UTF-8",null);});}  @JavascriptInterface public void original(String name,String data,boolean print){originalRestricted(name,data,print,true); } @JavascriptInterface public void originalRestricted(String name,String data,boolean print,boolean allowPrint){if(print&&!allowPrint)return;runOnUiThread(()->{try{byte[] bytes=Base64.decode(data.substring(data.indexOf(\',\')+1),Base64.DEFAULT);boolean pdf=bytes.length>4&&bytes[0]==37&&bytes[1]==80&&bytes[2]==68&&bytes[3]==70;File f=File.createTempFile("original-",".pdf",getCacheDir());if(pdf){try(FileOutputStream o=new FileOutputStream(f)){o.write(bytes);}}else{android.graphics.Bitmap bmp=android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.length);if(bmp==null)throw new IOException("Unsupported attachment");android.graphics.pdf.PdfDocument doc=new android.graphics.pdf.PdfDocument();android.graphics.pdf.PdfDocument.Page page=doc.startPage(new android.graphics.pdf.PdfDocument.PageInfo.Builder(595,842,1).create());float scale=Math.min(595f/bmp.getWidth(),842f/bmp.getHeight());float x=(595-bmp.getWidth()*scale)/2,y=(842-bmp.getHeight()*scale)/2;page.getCanvas().drawBitmap(bmp,null,new android.graphics.RectF(x,y,x+bmp.getWidth()*scale,y+bmp.getHeight()*scale),new android.graphics.Paint(3));doc.finishPage(page);try(FileOutputStream o=new FileOutputStream(f)){doc.writeTo(o);}doc.close();bmp.recycle();}if(print){printOriginal(f,name);}else{viewOriginal(f,name,allowPrint);}}catch(Exception e){android.widget.Toast.makeText(MainActivity.this,"Original unavailable: "+e.getMessage(),1).show();}});}\n@JavascriptInterface public String readPdf(String data){org.json.JSONObject result=new org.json.JSONObject();try{byte[] bytes=Base64.decode(data.substring(data.indexOf(\',\')+1),Base64.DEFAULT);try(com.tom_roush.pdfbox.pdmodel.PDDocument doc=com.tom_roush.pdfbox.pdmodel.PDDocument.load(bytes)){com.tom_roush.pdfbox.text.PDFTextStripper stripper=new com.tom_roush.pdfbox.text.PDFTextStripper();stripper.setSortByPosition(true);result.put("text",stripper.getText(doc));}}catch(Exception e){try{result.put("error",e.toString());}catch(Exception ignored){}}return result.toString();} @JavascriptInterface public void save(String name,String data){runOnUiThread(()->{try{pending=Base64.decode(data.substring(data.indexOf(\',\')+1),Base64.DEFAULT);Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType("application/octet-stream");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_TITLE,name);startActivityForResult(i,2);}catch(Exception e){android.widget.Toast.makeText(MainActivity.this,"Save failed",0).show();}});}}\n void printOriginal(File f,String name){((PrintManager)getSystemService(PRINT_SERVICE)).print(name,new PrintDocumentAdapter(){int count;@Override public void onLayout(PrintAttributes a,PrintAttributes b,CancellationSignal c,LayoutResultCallback cb,Bundle extras){if(c.isCanceled()){cb.onLayoutCancelled();return;}try(android.os.ParcelFileDescriptor fd=android.os.ParcelFileDescriptor.open(f,android.os.ParcelFileDescriptor.MODE_READ_ONLY);android.graphics.pdf.PdfRenderer r=new android.graphics.pdf.PdfRenderer(fd)){count=r.getPageCount();cb.onLayoutFinished(new PrintDocumentInfo.Builder(name).setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT).setPageCount(count).build(),true);}catch(Exception e){cb.onLayoutFailed(e.toString());}}@Override public void onWrite(PageRange[] ranges,android.os.ParcelFileDescriptor dest,CancellationSignal c,WriteResultCallback cb){try(com.tom_roush.pdfbox.pdmodel.PDDocument src=com.tom_roush.pdfbox.pdmodel.PDDocument.load(f);com.tom_roush.pdfbox.pdmodel.PDDocument out=new com.tom_roush.pdfbox.pdmodel.PDDocument();OutputStream o=new FileOutputStream(dest.getFileDescriptor())){for(int i=0;i<count;i++){if(c.isCanceled()){cb.onWriteCancelled();return;}for(PageRange range:ranges)if(i>=range.getStart()&&i<=range.getEnd()){out.importPage(src.getPage(i));break;}}out.save(o);cb.onWriteFinished(ranges);}catch(Exception e){cb.onWriteFailed(e.toString());}}@Override public void onFinish(){f.delete();}},new PrintAttributes.Builder().setMediaSize(PrintAttributes.MediaSize.ISO_A4).build());}\n void viewOriginal(File f,String name,boolean allowPrint)throws Exception{android.os.ParcelFileDescriptor fd=android.os.ParcelFileDescriptor.open(f,android.os.ParcelFileDescriptor.MODE_READ_ONLY);android.graphics.pdf.PdfRenderer r=new android.graphics.pdf.PdfRenderer(fd);android.widget.ImageView img=new android.widget.ImageView(this);img.setAdjustViewBounds(true);android.widget.LinearLayout box=new android.widget.LinearLayout(this);box.setOrientation(1);android.widget.Button next=new android.widget.Button(this);box.addView(next);android.widget.ScrollView scroll=new android.widget.ScrollView(this);scroll.addView(img);box.addView(scroll);int[] index={0};Runnable show=()->{try(android.graphics.pdf.PdfRenderer.Page pg=r.openPage(index[0])){int width=1200,height=Math.max(1,Math.min(3000,pg.getHeight()*width/pg.getWidth()));android.graphics.Bitmap bmp=android.graphics.Bitmap.createBitmap(width,height,android.graphics.Bitmap.Config.ARGB_8888);bmp.eraseColor(-1);pg.render(bmp,null,null,android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);img.setImageBitmap(bmp);next.setText((index[0]+1)+" / "+r.getPageCount()+"  ›");}};next.setOnClickListener(v->{index[0]=(index[0]+1)%r.getPageCount();show.run();});show.run();AlertDialog dialog=new AlertDialog.Builder(this).setTitle(name).setView(box).setNegativeButton("Close / إغلاق",null).setPositiveButton("Print / طباعة",null).create();dialog.setOnDismissListener(d->{r.close();f.delete();});dialog.show();if(!allowPrint){dialog.getButton(AlertDialog.BUTTON_POSITIVE).setVisibility(android.view.View.GONE);}dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{try{File copy=File.createTempFile("print-",".pdf",getCacheDir());try(InputStream in=new FileInputStream(f);OutputStream out=new FileOutputStream(copy)){byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);}printOriginal(copy,name);}catch(Exception ex){android.widget.Toast.makeText(this,ex.toString(),1).show();}}); }\n @Override protected void onActivityResult(int r,int c,Intent d){super.onActivityResult(r,c,d);if(r==1&&chooser!=null){chooser.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(c,d));chooser=null;}if(r==2){if(c==RESULT_OK&&d!=null&&pending!=null){try(OutputStream o=getContentResolver().openOutputStream(d.getData())){o.write(pending);}catch(Exception e){android.widget.Toast.makeText(this,"Save failed",0).show();}}pending=null;}}\n}',encoding="utf-8")
+          s=Path("MyBillsPro.html").read_text(encoding="utf-8")
+          p=Path("app/src/main/assets/index.html"); p.parent.mkdir(parents=True,exist_ok=True); p.write_text(s,encoding="utf-8")
+          PY
+      - name: Bundle PDF reader
+        run: |
+          npm pack pdfjs-dist@3.11.174
+          tar -xzf pdfjs-dist-3.11.174.tgz
+          cp package/build/pdf.min.js app/src/main/assets/pdf.js
+          cp package/build/pdf.worker.min.js app/src/main/assets/pdf.worker.js
+          npm pack jszip@3.10.1
+          tar -xzf jszip-3.10.1.tgz
+          cp package/dist/jszip.min.js app/src/main/assets/jszip.js
+      - name: Configure permanent signing
+        env:
+          MYBILLS_KEYSTORE: ${{ secrets.MYBILLS_KEYSTORE }}
+          MYBILLS_PASSWORD: ${{ secrets.MYBILLS_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$MYBILLS_KEYSTORE"
+          test -n "$MYBILLS_PASSWORD"
+          printf '%s' "$MYBILLS_KEYSTORE" | base64 --decode > "$RUNNER_TEMP/mybills.jks"
+          chmod 600 "$RUNNER_TEMP/mybills.jks"
+          alias_name=$(keytool -list -v -keystore "$RUNNER_TEMP/mybills.jks" -storepass:env MYBILLS_PASSWORD -J-Duser.language=en -J-Duser.country=US | awk '/^Alias name: / {a=substr($0,13)} /^Entry type: PrivateKeyEntry/ {print a}')
+          test -n "$alias_name"
+          test "$(printf '%s\n' "$alias_name" | wc -l)" -eq 1
+          echo "MYBILLS_ALIAS=$alias_name" >> "$GITHUB_ENV"
+          cat >> app/build.gradle <<'GRADLE'
+          android {
+            signingConfigs {
+              permanent {
+                storeFile file(System.getenv('RUNNER_TEMP') + '/mybills.jks')
+                storePassword System.getenv('MYBILLS_PASSWORD')
+                keyAlias System.getenv('MYBILLS_ALIAS')
+                keyPassword System.getenv('MYBILLS_PASSWORD')
+              }
+            }
+            buildTypes { debug { signingConfig signingConfigs.permanent } }
+          }
+          GRADLE
+      - name: Build signed APK
+        env:
+          MYBILLS_PASSWORD: ${{ secrets.MYBILLS_PASSWORD }}
+        run: gradle assembleDebug --no-daemon
+      - name: Verify APK signature
+        run: |
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose --print-certs app/build/outputs/apk/debug/app-debug.apk
+      - name: Remove temporary signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/mybills.jks"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MyBillsPro-4.7.6
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
